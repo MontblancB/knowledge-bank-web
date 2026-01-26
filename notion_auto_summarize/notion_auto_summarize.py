@@ -333,12 +333,38 @@ def fetch_x_content(url):
 # ============================================================
 
 def fetch_webpage_content(url, content_type='webpage'):
-    """웹페이지 콘텐츠 가져오기 - 기존 telegram_bot 로직"""
+    """웹페이지 콘텐츠 가져오기 - 기존 telegram_bot 로직 + Cloudflare 우회"""
+    html_content = None
+
+    # 1차 시도: 일반 requests
     try:
         response = requests.get(url, headers=REQUEST_HEADERS, timeout=30)
         response.raise_for_status()
+        html_content = response.text
+    except requests.exceptions.HTTPError as e:
+        if e.response.status_code == 403:
+            # 2차 시도: cloudscraper (Cloudflare 우회)
+            try:
+                import cloudscraper
+                scraper = cloudscraper.create_scraper(
+                    browser={'browser': 'chrome', 'platform': 'windows', 'mobile': False}
+                )
+                response = scraper.get(url, timeout=30)
+                response.raise_for_status()
+                html_content = response.text
+                logger.info("Cloudflare 우회 성공")
+            except Exception as cf_error:
+                return None, f"Cloudflare 우회 실패: {str(cf_error)}"
+        else:
+            return None, str(e)
+    except Exception as e:
+        return None, str(e)
 
-        soup = BeautifulSoup(response.text, 'html.parser')
+    if not html_content:
+        return None, "콘텐츠를 가져올 수 없습니다"
+
+    try:
+        soup = BeautifulSoup(html_content, 'html.parser')
 
         # 제목 추출
         title_tag = soup.find('title')
