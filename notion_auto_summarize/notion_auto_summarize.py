@@ -28,9 +28,24 @@ GOOGLE_API_KEY = os.getenv('GOOGLE_API_KEY')
 SECOND_BRAIN_DATABASE_ID = os.getenv('SECOND_BRAIN_DATABASE_ID', '2f3f3c23-85ac-812e-8a60-f8c41492f245')
 
 # 상수
-USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
+USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 MAX_TEXT_LENGTH = 10000
 NOTION_API_VERSION = '2022-06-28'
+
+# 웹 크롤링용 헤더 (403 방지)
+REQUEST_HEADERS = {
+    'User-Agent': USER_AGENT,
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
+    'Accept-Language': 'ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7',
+    'Accept-Encoding': 'gzip, deflate, br',
+    'Connection': 'keep-alive',
+    'Upgrade-Insecure-Requests': '1',
+    'Sec-Fetch-Dest': 'document',
+    'Sec-Fetch-Mode': 'navigate',
+    'Sec-Fetch-Site': 'none',
+    'Sec-Fetch-User': '?1',
+    'Cache-Control': 'max-age=0',
+}
 
 # Second Brain의 기존 카테고리 옵션
 VALID_CATEGORIES = [
@@ -166,11 +181,78 @@ def fetch_youtube_content(url):
         return None, str(e)
 
 
+def extract_tweet_info(url):
+    """X/Twitter URL에서 username과 tweet_id 추출"""
+    pattern = r'(?:x\.com|twitter\.com)/([^/]+)/status/(\d+)'
+    match = re.search(pattern, url)
+    if match:
+        return match.group(1), match.group(2)
+    return None, None
+
+
+def fetch_x_content(url):
+    """X/Twitter 콘텐츠 가져오기 (FixTweet API 사용)"""
+    try:
+        username, tweet_id = extract_tweet_info(url)
+        if not username or not tweet_id:
+            return None, "트윗 URL 형식이 올바르지 않습니다"
+
+        # FixTweet API 호출
+        api_url = f"https://api.fxtwitter.com/{username}/status/{tweet_id}"
+        response = requests.get(api_url, headers={'User-Agent': USER_AGENT}, timeout=30)
+
+        if response.status_code != 200:
+            return None, f"FixTweet API 오류: HTTP {response.status_code}"
+
+        data = response.json()
+
+        if data.get('code') != 200:
+            return None, f"트윗을 가져올 수 없습니다: {data.get('message', '알 수 없는 오류')}"
+
+        tweet = data.get('tweet', {})
+        author = tweet.get('author', {})
+
+        # 트윗 데이터 추출
+        author_name = author.get('name', 'Unknown')
+        author_screen_name = author.get('screen_name', 'unknown')
+        tweet_text = tweet.get('text', '')
+        created_at = tweet.get('created_at', '')
+
+        # 인용 트윗 처리
+        quote_content = ""
+        quote = tweet.get('quote')
+        if quote:
+            quote_author = quote.get('author', {})
+            quote_text = quote.get('text', '')
+            quote_content = f"\n\n---\n인용된 트윗 (@{quote_author.get('screen_name', 'unknown')}):\n{quote_text}"
+
+            # Article 내용이 있으면 추가
+            article = quote.get('article')
+            if article:
+                article_title = article.get('title', '')
+                article_content = article.get('content', {})
+                if article_content:
+                    blocks = article_content.get('blocks', [])
+                    article_text = '\n\n'.join([block.get('text', '') for block in blocks if block.get('text')])
+                    quote_content += f"\n\nArticle: {article_title}\n{article_text[:3000]}"
+
+        full_content = f"@{author_screen_name} ({author_name}):\n\n{tweet_text}{quote_content}"
+
+        return {
+            'title': f"@{author_screen_name}의 트윗",
+            'content': full_content[:MAX_TEXT_LENGTH],
+            'author': author_screen_name,
+            'created_at': created_at
+        }, None
+
+    except Exception as e:
+        return None, str(e)
+
+
 def fetch_webpage_content(url):
     """웹페이지 콘텐츠 가져오기"""
     try:
-        headers = {'User-Agent': USER_AGENT}
-        response = requests.get(url, headers=headers, timeout=30)
+        response = requests.get(url, headers=REQUEST_HEADERS, timeout=30)
         response.raise_for_status()
 
         soup = BeautifulSoup(response.text, 'html.parser')
@@ -407,13 +489,17 @@ def process_item(notion, gemini, item):
             return False
         webpage_title = title
     elif url_type == 'x':
-        logger.warning(f"X/Twitter URL은 현재 지원하지 않습니다: {url}")
-        notion.update_page(page_id, {
-            'Notes': {
-                'rich_text': [{'type': 'text', 'text': {'content': '[분석 실패] X/Twitter는 지원하지 않습니다'}}]
-            }
-        })
-        return False
+        result, error = fetch_x_content(url)
+        if error:
+            logger.error(f"X/Twitter 콘텐츠 가져오기 실패: {error}")
+            notion.update_page(page_id, {
+                'Notes': {
+                    'rich_text': [{'type': 'text', 'text': {'content': f'[분석 실패] {error}'}}]
+                }
+            })
+            return False
+        content = result['content']
+        webpage_title = result['title']
     else:
         result, error = fetch_webpage_content(url)
         if error:
