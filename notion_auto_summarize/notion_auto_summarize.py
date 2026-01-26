@@ -5,6 +5,8 @@ Notion Second Brain 자동 요약 스크립트
 1. URL에서 콘텐츠 크롤링
 2. AI로 카테고리 분류 + 1줄 요약 + 상세 요약 생성
 3. Notion 업데이트 (Category, Notes, Summary 페이지 생성)
+
+기존 telegram_bot의 검증된 로직을 재사용
 """
 
 import os
@@ -30,9 +32,10 @@ SECOND_BRAIN_DATABASE_ID = os.getenv('SECOND_BRAIN_DATABASE_ID', '2f3f3c23-85ac-
 # 상수
 USER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 MAX_TEXT_LENGTH = 10000
+MAX_TRANSCRIPT_LENGTH = 15000
 NOTION_API_VERSION = '2022-06-28'
 
-# 웹 크롤링용 헤더 (403 방지)
+# 웹 크롤링용 헤더 (403 방지) - 기존 telegram_bot과 동일
 REQUEST_HEADERS = {
     'User-Agent': USER_AGENT,
     'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8',
@@ -54,6 +57,10 @@ VALID_CATEGORIES = [
 ]
 
 
+# ============================================================
+# Notion API 클라이언트
+# ============================================================
+
 class NotionClient:
     """Notion API 클라이언트"""
 
@@ -74,13 +81,6 @@ class NotionClient:
             data['filter'] = filter_obj
 
         response = requests.post(url, headers=self.headers, json=data)
-        response.raise_for_status()
-        return response.json()
-
-    def get_page(self, page_id):
-        """페이지 정보 가져오기"""
-        url = f'{self.base_url}/pages/{page_id}'
-        response = requests.get(url, headers=self.headers)
         response.raise_for_status()
         return response.json()
 
@@ -117,6 +117,10 @@ class NotionClient:
         return response.json()
 
 
+# ============================================================
+# Gemini AI 클라이언트
+# ============================================================
+
 class GeminiClient:
     """Google Gemini API 클라이언트"""
 
@@ -131,15 +135,36 @@ class GeminiClient:
         return response.text
 
 
+# ============================================================
+# URL 타입 감지 (기존 telegram_bot/handlers.py에서 가져옴)
+# ============================================================
+
 def detect_url_type(url):
     """URL 타입 감지"""
     if 'youtube.com' in url or 'youtu.be' in url:
         return 'youtube'
     elif 'twitter.com' in url or 'x.com' in url:
         return 'x'
+    elif is_article_site(url):
+        return 'article'
     else:
         return 'webpage'
 
+
+def is_article_site(url):
+    """블로그/뉴스 사이트 감지"""
+    article_domains = [
+        'medium.com', 'blog', 'news', 'post', 'article',
+        'tistory.com', 'naver.com/blog', 'velog.io',
+        'techcrunch.com', 'dev.to', 'hashnode.dev',
+        'theblock.co', 'coindesk.com', 'decrypt.co'
+    ]
+    return any(domain in url.lower() for domain in article_domains)
+
+
+# ============================================================
+# YouTube 처리 (기존 telegram_bot/handlers.py에서 가져옴)
+# ============================================================
 
 def extract_video_id(url):
     """YouTube URL에서 Video ID 추출"""
@@ -156,7 +181,7 @@ def extract_video_id(url):
 
 
 def fetch_youtube_content(url):
-    """YouTube 자막 가져오기"""
+    """YouTube 자막 가져오기 (기존 telegram_bot 로직)"""
     try:
         from youtube_transcript_api import YouTubeTranscriptApi
 
@@ -166,13 +191,19 @@ def fetch_youtube_content(url):
 
         api = YouTubeTranscriptApi()
 
-        # 한국어 -> 영어 순으로 시도
-        for langs in [['ko'], ['en'], ['ko', 'en']]:
+        # 우선순위로 시도: 한국어 -> 영어 -> 첫 번째 사용 가능한 자막
+        languages_to_try = [['ko'], ['en'], ['ko', 'en']]
+
+        for langs in languages_to_try:
             try:
                 transcript_obj = api.fetch(video_id, languages=langs)
                 text = ' '.join([snippet.text for snippet in transcript_obj])
-                return text[:MAX_TEXT_LENGTH], None
-            except:
+                return {
+                    'title': f'YouTube Video {video_id}',
+                    'content': text[:MAX_TRANSCRIPT_LENGTH]
+                }, None
+            except Exception as e:
+                logger.warning(f"자막 언어 {langs} 시도 실패: {e}")
                 continue
 
         return None, "자막을 찾을 수 없습니다"
@@ -180,6 +211,10 @@ def fetch_youtube_content(url):
     except Exception as e:
         return None, str(e)
 
+
+# ============================================================
+# X/Twitter 처리 (기존 telegram_bot/handlers.py에서 가져옴)
+# ============================================================
 
 def extract_tweet_info(url):
     """X/Twitter URL에서 username과 tweet_id 추출"""
@@ -191,7 +226,7 @@ def extract_tweet_info(url):
 
 
 def fetch_x_content(url):
-    """X/Twitter 콘텐츠 가져오기 (FixTweet API 사용)"""
+    """X/Twitter 콘텐츠 가져오기 (FixTweet API 사용) - 기존 telegram_bot 로직"""
     try:
         username, tweet_id = extract_tweet_info(url)
         if not username or not tweet_id:
@@ -212,21 +247,18 @@ def fetch_x_content(url):
         tweet = data.get('tweet', {})
         author = tweet.get('author', {})
 
-        # 트윗 데이터 추출
         author_name = author.get('name', 'Unknown')
         author_screen_name = author.get('screen_name', 'unknown')
         tweet_text = tweet.get('text', '')
-        created_at = tweet.get('created_at', '')
 
-        # 인용 트윗 처리
+        # 인용 트윗/Article 처리
         quote_content = ""
         quote = tweet.get('quote')
         if quote:
             quote_author = quote.get('author', {})
             quote_text = quote.get('text', '')
-            quote_content = f"\n\n---\n인용된 트윗 (@{quote_author.get('screen_name', 'unknown')}):\n{quote_text}"
+            quote_content = f"\n\n---\n\n인용된 트윗 (@{quote_author.get('screen_name', 'unknown')}):\n{quote_text}"
 
-            # Article 내용이 있으면 추가
             article = quote.get('article')
             if article:
                 article_title = article.get('title', '')
@@ -234,23 +266,25 @@ def fetch_x_content(url):
                 if article_content:
                     blocks = article_content.get('blocks', [])
                     article_text = '\n\n'.join([block.get('text', '') for block in blocks if block.get('text')])
-                    quote_content += f"\n\nArticle: {article_title}\n{article_text[:3000]}"
+                    quote_content += f"\n\nArticle: {article_title}\n{article_text[:5000]}"
 
         full_content = f"@{author_screen_name} ({author_name}):\n\n{tweet_text}{quote_content}"
 
         return {
             'title': f"@{author_screen_name}의 트윗",
-            'content': full_content[:MAX_TEXT_LENGTH],
-            'author': author_screen_name,
-            'created_at': created_at
+            'content': full_content[:MAX_TEXT_LENGTH]
         }, None
 
     except Exception as e:
         return None, str(e)
 
 
-def fetch_webpage_content(url):
-    """웹페이지 콘텐츠 가져오기"""
+# ============================================================
+# 웹페이지 처리 (기존 telegram_bot/handlers.py에서 가져옴)
+# ============================================================
+
+def fetch_webpage_content(url, content_type='webpage'):
+    """웹페이지 콘텐츠 가져오기 - 기존 telegram_bot 로직"""
     try:
         response = requests.get(url, headers=REQUEST_HEADERS, timeout=30)
         response.raise_for_status()
@@ -262,30 +296,384 @@ def fetch_webpage_content(url):
         title = title_tag.get_text().strip() if title_tag else 'Untitled'
 
         # 불필요한 태그 제거
-        for tag in soup(['script', 'style', 'nav', 'header', 'footer', 'aside']):
+        tags_to_remove = ['script', 'style', 'nav', 'header', 'footer']
+        if content_type == 'article':
+            tags_to_remove.append('aside')
+
+        for tag in soup(tags_to_remove):
             tag.decompose()
 
-        # 본문 추출
-        article = soup.find('article')
-        text = article.get_text() if article else soup.get_text()
+        # 본문 추출 (article 타입은 <article> 태그 우선)
+        if content_type == 'article':
+            article_tag = soup.find('article')
+            text = article_tag.get_text() if article_tag else soup.get_text()
+            max_length = MAX_TRANSCRIPT_LENGTH
+        else:
+            text = soup.get_text()
+            max_length = MAX_TEXT_LENGTH
 
         # 텍스트 정리
         lines = (line.strip() for line in text.splitlines())
         text = '\n'.join(line for line in lines if line)
 
+        if len(text) > max_length:
+            text = text[:max_length]
+
         return {
             'title': title,
-            'content': text[:MAX_TEXT_LENGTH]
+            'content': text
         }, None
 
     except Exception as e:
         return None, str(e)
 
 
+# ============================================================
+# 콘텐츠 분석 (기존 telegram_bot/content_analyzer.py에서 가져옴)
+# ============================================================
+
+def detect_content_structure(text, url):
+    """콘텐츠 성향 자동 감지"""
+    # URL 기반 빠른 판단
+    url_lower = url.lower()
+    if 'youtube.com' in url_lower or 'youtu.be' in url_lower:
+        return 'video_lecture'
+    if any(kw in url_lower for kw in ['tutorial', 'guide', 'how-to', 'howto']):
+        return 'tutorial'
+    if any(kw in url_lower for kw in ['news', 'announcement', 'release']):
+        return 'news'
+    if any(kw in url_lower for kw in ['docs', 'documentation', 'reference', 'api']):
+        return 'reference'
+
+    # 텍스트 기반 판단
+    text_lower = text[:1000].lower()
+    if any(kw in text_lower for kw in ['step 1', 'step 2', '단계', '방법', 'how to']):
+        return 'tutorial'
+    if any(kw in text_lower for kw in ['announced', 'released', '발표', '출시']):
+        return 'news'
+
+    return 'general'
+
+
+def get_structure_prompt(content_category, title, url, text):
+    """콘텐츠 카테고리별 맞춤 프롬프트 생성 - 기존 telegram_bot/content_analyzer.py"""
+
+    prompts = {
+        'tutorial': f"""다음 튜토리얼/가이드를 분석해서 구조화된 요약을 작성하세요.
+
+제목: {title}
+URL: {url}
+
+내용:
+{text}
+
+**다음 형식으로 작성**:
+
+## TL;DR
+(이 튜토리얼의 핵심을 1-2문장으로 요약)
+
+---
+
+## 개요
+(이 튜토리얼이 다루는 내용을 2-3문장으로)
+
+---
+
+## 사전 준비사항
+- (필요한 지식)
+- (필요한 도구)
+- (환경 설정)
+
+---
+
+## 단계별 가이드
+
+### Step 1: 제목
+- 핵심 내용
+- 주의사항
+
+### Step 2: 제목
+- 핵심 내용
+
+(필요한 만큼 단계 추가)
+
+---
+
+## 핵심 포인트
+- (중요한 개념이나 팁 1)
+- (중요한 개념이나 팁 2)
+- (중요한 개념이나 팁 3)
+
+---
+
+## 실전 활용
+(실무에서 어떻게 적용할 수 있는지)
+
+---
+
+## AI 분석
+(이 튜토리얼의 실용성, 정확성, 최신성, 장단점 등을 평가)
+""",
+
+        'technical_article': f"""다음 기술 블로그/아티클을 분석해서 구조화된 요약을 작성하세요.
+
+제목: {title}
+URL: {url}
+
+내용:
+{text}
+
+**다음 형식으로 작성**:
+
+## TL;DR
+(글의 핵심을 1-2문장으로 요약)
+
+---
+
+## 문제 정의
+(다루는 문제나 배경을 설명)
+
+---
+
+## 해결 방법
+(제시하는 솔루션이나 접근법)
+
+---
+
+## 기술적 세부사항
+(중요한 기술적 내용, 코드가 있다면 설명)
+
+---
+
+## 장단점
+
+**장점**:
+- (장점 1)
+- (장점 2)
+
+**한계**:
+- (한계 1)
+- (한계 2)
+
+---
+
+## 실무 적용
+(실제 프로젝트에 어떻게 적용할 수 있는지)
+
+---
+
+## 핵심 Takeaway
+- (실용적인 인사이트 1)
+- (실용적인 인사이트 2)
+- (실용적인 인사이트 3)
+
+---
+
+## AI 분석
+(제시된 솔루션의 적합성, 확장성, 성능, 보안, 유지보수성 등을 평가)
+""",
+
+        'news': f"""다음 뉴스/업데이트를 분석해서 구조화된 요약을 작성하세요.
+
+제목: {title}
+URL: {url}
+
+내용:
+{text}
+
+**다음 형식으로 작성**:
+
+## TL;DR
+(핵심 내용을 1-2문장으로 요약)
+
+---
+
+## 주요 사실
+
+| 항목 | 내용 |
+|------|------|
+| 무엇이 (What) | |
+| 누가 (Who) | |
+| 언제 (When) | |
+| 어디서 (Where) | |
+| 왜 (Why) | |
+
+---
+
+## 상세 내용
+(중요한 세부사항을 설명)
+
+---
+
+## 영향 및 의미
+(이 소식이 가지는 의미와 영향)
+
+---
+
+## 향후 전망
+(예상되는 변화나 후속 조치)
+
+---
+
+## AI 분석
+(이 뉴스의 중요성, 신뢰성, 파급효과 등을 분석)
+""",
+
+        'video_lecture': f"""다음 영상 강의를 분석해서 구조화된 요약을 작성하세요.
+
+제목: {title}
+URL: {url}
+
+내용:
+{text}
+
+**다음 형식으로 작성**:
+
+## TL;DR
+(이 강의의 핵심을 1-2문장으로 요약)
+
+---
+
+## 강의 개요
+(이 강의가 다루는 내용 2-3문장)
+
+---
+
+## 학습 목표
+- (학습 목표 1)
+- (학습 목표 2)
+- (학습 목표 3)
+
+---
+
+## 주요 내용
+
+### 파트 1: 제목
+- 핵심 내용
+- 중요 개념
+
+### 파트 2: 제목
+- 핵심 내용
+- 중요 개념
+
+(필요한 만큼 파트 추가)
+
+---
+
+## 핵심 개념 정리
+- (핵심 개념 1)
+- (핵심 개념 2)
+- (핵심 개념 3)
+
+---
+
+## 실습/예제
+(소개된 예제나 실습이 있다면)
+
+---
+
+## AI 분석
+(강의 내용의 정확성, 실무 적용 가능성, 난이도 적절성 평가)
+""",
+
+        'reference': f"""다음 레퍼런스/문서를 분석해서 구조화된 요약을 작성하세요.
+
+제목: {title}
+URL: {url}
+
+내용:
+{text}
+
+**다음 형식으로 작성**:
+
+## TL;DR
+(이 문서의 핵심을 1-2문장으로 요약)
+
+---
+
+## 문서 개요
+(이 문서의 목적과 범위)
+
+---
+
+## 주요 섹션
+
+### 섹션 1: 제목
+(내용 요약)
+
+### 섹션 2: 제목
+(내용 요약)
+
+---
+
+## 핵심 API/기능
+- (주요 기능이나 API 1)
+- (주요 기능이나 API 2)
+
+---
+
+## 사용 예제
+(언급된 예제가 있다면)
+
+---
+
+## 주의사항
+- (중요한 제약사항 1)
+- (주의점 2)
+
+---
+
+## AI 분석
+(이 API/도구의 장단점, Best Practice, 더 나은 활용법 등)
+""",
+
+        'general': f"""다음 웹페이지를 분석해서 구조화된 요약을 작성하세요.
+
+제목: {title}
+URL: {url}
+
+내용:
+{text}
+
+**다음 형식으로 작성**:
+
+## TL;DR
+(핵심 내용을 1-2문장으로 요약)
+
+---
+
+## 주요 내용
+(중요한 내용을 설명)
+
+---
+
+## 핵심 포인트
+- (실용적인 정보 1)
+- (실용적인 정보 2)
+- (실용적인 정보 3)
+
+---
+
+## AI 분석
+(이 콘텐츠의 신뢰성, 유용성, 보완할 점 등을 평가)
+"""
+    }
+
+    return prompts.get(content_category, prompts['general'])
+
+
+# ============================================================
+# AI 분석 함수
+# ============================================================
+
 def analyze_content(gemini, url, content, title=""):
     """AI로 콘텐츠 분석 (카테고리 + 1줄 요약 + 상세 요약)"""
 
-    # 1. 카테고리 분류
+    # 1. 콘텐츠 구조 감지
+    content_category = detect_content_structure(content, url)
+    logger.info(f"콘텐츠 카테고리 감지: {content_category}")
+
+    # 2. 카테고리 분류 (Second Brain 카테고리)
     category_prompt = f"""다음 콘텐츠를 분석해서 가장 적합한 카테고리를 선택하세요.
 
 URL: {url}
@@ -306,14 +694,14 @@ URL: {url}
     try:
         category_response = gemini.generate(category_prompt)
         categories = [c.strip() for c in category_response.strip().split(',')]
-        # 유효한 카테고리만 필터링
         categories = [c for c in categories if c in VALID_CATEGORIES]
         if not categories:
             categories = ['Personal']
-    except:
+    except Exception as e:
+        logger.warning(f"카테고리 분류 실패: {e}")
         categories = ['Personal']
 
-    # 2. 1줄 요약
+    # 3. 1줄 요약
     summary_prompt = f"""다음 콘텐츠를 **한 문장**으로 요약하세요.
 
 URL: {url}
@@ -328,72 +716,35 @@ URL: {url}
 
     try:
         one_line_summary = gemini.generate(summary_prompt).strip()
-        # 너무 길면 자르기
         if len(one_line_summary) > 100:
             one_line_summary = one_line_summary[:97] + "..."
-    except:
+    except Exception as e:
+        logger.warning(f"1줄 요약 생성 실패: {e}")
         one_line_summary = "요약 생성 실패"
 
-    # 3. 상세 요약 (기존 KnowledgeBank 형식)
-    detail_prompt = get_detail_summary_prompt(url, title, content)
+    # 4. 상세 요약 (기존 KnowledgeBank 형식 - 카테고리별 맞춤 프롬프트)
+    detail_prompt = get_structure_prompt(content_category, title, url, content[:8000])
 
     try:
         detailed_summary = gemini.generate(detail_prompt)
-    except:
+    except Exception as e:
+        logger.warning(f"상세 요약 생성 실패: {e}")
         detailed_summary = "상세 요약 생성에 실패했습니다."
 
     return {
         'categories': categories,
         'one_line_summary': one_line_summary,
-        'detailed_summary': detailed_summary
+        'detailed_summary': detailed_summary,
+        'content_category': content_category
     }
 
 
-def get_detail_summary_prompt(url, title, content):
-    """상세 요약 프롬프트 (Notion 블록 형식)"""
-    return f"""다음 콘텐츠를 분석해서 구조화된 요약을 작성하세요.
-
-제목: {title}
-URL: {url}
-
-내용:
-{content[:8000]}
-
-**다음 형식으로 작성** (Notion에서 보기 좋게):
-
-## TL;DR
-(핵심 내용을 1-2문장으로 요약)
-
----
-
-## 주요 내용
-
-### 핵심 포인트 1
-- 내용
-- 내용
-
-### 핵심 포인트 2
-- 내용
-- 내용
-
----
-
-## 실용적 인사이트
-
-- (실무에 적용할 수 있는 내용 1)
-- (실무에 적용할 수 있는 내용 2)
-- (실무에 적용할 수 있는 내용 3)
-
----
-
-## AI 분석
-
-(이 콘텐츠의 가치, 신뢰성, 추가로 고려할 점 등을 전문가 관점에서 분석)
-"""
-
+# ============================================================
+# Markdown to Notion 변환
+# ============================================================
 
 def markdown_to_notion_blocks(markdown_text):
-    """Markdown을 Notion 블록으로 변환 (간단 버전)"""
+    """Markdown을 Notion 블록으로 변환"""
     blocks = []
     lines = markdown_text.split('\n')
 
@@ -429,6 +780,15 @@ def markdown_to_notion_blocks(markdown_text):
                 'type': 'divider',
                 'divider': {}
             })
+        # 테이블 (간단 처리)
+        elif line.startswith('|'):
+            blocks.append({
+                'object': 'block',
+                'type': 'paragraph',
+                'paragraph': {
+                    'rich_text': [{'type': 'text', 'text': {'content': line}}]
+                }
+            })
         # 리스트
         elif line.startswith('- '):
             blocks.append({
@@ -436,6 +796,19 @@ def markdown_to_notion_blocks(markdown_text):
                 'type': 'bulleted_list_item',
                 'bulleted_list_item': {
                     'rich_text': [{'type': 'text', 'text': {'content': line[2:]}}]
+                }
+            })
+        # 볼드 텍스트 (** **)
+        elif line.startswith('**') and line.endswith('**'):
+            blocks.append({
+                'object': 'block',
+                'type': 'paragraph',
+                'paragraph': {
+                    'rich_text': [{
+                        'type': 'text',
+                        'text': {'content': line.strip('*')},
+                        'annotations': {'bold': True}
+                    }]
                 }
             })
         # 일반 텍스트
@@ -452,6 +825,10 @@ def markdown_to_notion_blocks(markdown_text):
 
     return blocks
 
+
+# ============================================================
+# 항목 처리
+# ============================================================
 
 def process_item(notion, gemini, item):
     """개별 항목 처리"""
@@ -475,66 +852,54 @@ def process_item(notion, gemini, item):
 
     # URL 타입에 따라 콘텐츠 가져오기
     url_type = detect_url_type(url)
+    logger.info(f"URL 타입: {url_type}")
 
     if url_type == 'youtube':
-        content, error = fetch_youtube_content(url)
-        if error:
-            logger.error(f"YouTube 콘텐츠 가져오기 실패: {error}")
-            # 실패 시 Notes에 에러 표시
-            notion.update_page(page_id, {
-                'Notes': {
-                    'rich_text': [{'type': 'text', 'text': {'content': f'[분석 실패] {error}'}}]
-                }
-            })
-            return False
-        webpage_title = title
+        result, error = fetch_youtube_content(url)
     elif url_type == 'x':
         result, error = fetch_x_content(url)
-        if error:
-            logger.error(f"X/Twitter 콘텐츠 가져오기 실패: {error}")
-            notion.update_page(page_id, {
-                'Notes': {
-                    'rich_text': [{'type': 'text', 'text': {'content': f'[분석 실패] {error}'}}]
-                }
-            })
-            return False
-        content = result['content']
-        webpage_title = result['title']
+    elif url_type == 'article':
+        result, error = fetch_webpage_content(url, content_type='article')
     else:
-        result, error = fetch_webpage_content(url)
-        if error:
-            logger.error(f"웹페이지 콘텐츠 가져오기 실패: {error}")
-            notion.update_page(page_id, {
-                'Notes': {
-                    'rich_text': [{'type': 'text', 'text': {'content': f'[분석 실패] {error}'}}]
-                }
-            })
-            return False
-        content = result['content']
-        webpage_title = result['title']
+        result, error = fetch_webpage_content(url, content_type='webpage')
+
+    if error:
+        logger.error(f"콘텐츠 가져오기 실패: {error}")
+        notion.update_page(page_id, {
+            'Notes': {
+                'rich_text': [{'type': 'text', 'text': {'content': f'[분석 실패] {error}'}}]
+            }
+        })
+        return False
+
+    content = result['content']
+    webpage_title = result.get('title', title)
 
     # AI 분석
     analysis = analyze_content(gemini, url, content, webpage_title)
 
     # 상세요약 페이지 생성
-    summary_page = notion.create_page(
-        parent={'page_id': page_id},  # 현재 항목의 하위 페이지로 생성
-        properties={
-            'title': {
-                'title': [{'type': 'text', 'text': {'content': '상세요약'}}]
+    try:
+        summary_page = notion.create_page(
+            parent={'page_id': page_id},
+            properties={
+                'title': {
+                    'title': [{'type': 'text', 'text': {'content': '상세요약'}}]
+                }
             }
-        }
-    )
+        )
 
-    # 상세요약 페이지에 내용 추가
-    blocks = markdown_to_notion_blocks(analysis['detailed_summary'])
-    if blocks:
-        # Notion API는 한 번에 100개 블록까지만 허용
-        for i in range(0, len(blocks), 100):
-            chunk = blocks[i:i+100]
-            notion.append_blocks(summary_page['id'], chunk)
+        # 상세요약 페이지에 내용 추가
+        blocks = markdown_to_notion_blocks(analysis['detailed_summary'])
+        if blocks:
+            for i in range(0, len(blocks), 100):
+                chunk = blocks[i:i+100]
+                notion.append_blocks(summary_page['id'], chunk)
 
-    summary_page_url = summary_page.get('url', '')
+        summary_page_url = summary_page.get('url', '')
+    except Exception as e:
+        logger.error(f"상세요약 페이지 생성 실패: {e}")
+        summary_page_url = ''
 
     # Second Brain 항목 업데이트
     update_properties = {
@@ -558,7 +923,6 @@ def process_item(notion, gemini, item):
         return True
     except Exception as e:
         logger.error(f"Notion 업데이트 실패: {e}")
-        # Summary 필드 타입 오류일 수 있음 - Summary 없이 재시도
         try:
             del update_properties['Summary']
             notion.update_page(page_id, update_properties)
@@ -569,9 +933,12 @@ def process_item(notion, gemini, item):
             return False
 
 
+# ============================================================
+# 메인 함수
+# ============================================================
+
 def main():
     """메인 함수"""
-    # 환경 변수 검증
     if not NOTION_TOKEN:
         logger.error("NOTION_TOKEN 환경 변수가 설정되지 않았습니다")
         return
@@ -583,7 +950,6 @@ def main():
     logger.info("Notion 자동 요약 시작")
     logger.info(f"Database ID: {SECOND_BRAIN_DATABASE_ID}")
 
-    # 클라이언트 초기화
     notion = NotionClient(NOTION_TOKEN)
     gemini = GeminiClient(GOOGLE_API_KEY)
 
