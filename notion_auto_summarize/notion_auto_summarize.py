@@ -1084,12 +1084,22 @@ def main():
     notion = NotionClient(NOTION_TOKEN)
     gemini = GeminiClient(GOOGLE_API_KEY)
 
-    # Notes가 비어있는 항목 쿼리
+    # Notes가 비어있거나 "[분석 실패]"로 시작하는 항목 쿼리
     filter_obj = {
-        'property': 'Notes',
-        'rich_text': {
-            'is_empty': True
-        }
+        'or': [
+            {
+                'property': 'Notes',
+                'rich_text': {
+                    'is_empty': True
+                }
+            },
+            {
+                'property': 'Notes',
+                'rich_text': {
+                    'starts_with': '[분석 실패]'
+                }
+            }
+        ]
     }
 
     try:
