@@ -181,35 +181,72 @@ def extract_video_id(url):
 
 
 def fetch_youtube_content(url):
-    """YouTube 자막 가져오기 (기존 telegram_bot 로직)"""
+    """YouTube 자막 가져오기 (기존 telegram_bot 로직 + 강화된 fallback)"""
     try:
         from youtube_transcript_api import YouTubeTranscriptApi
+        from youtube_transcript_api._errors import NoTranscriptFound, TranscriptsDisabled
 
         video_id = extract_video_id(url)
         if not video_id:
             return None, "Video ID를 찾을 수 없습니다"
 
         api = YouTubeTranscriptApi()
+        transcript_text = None
 
-        # 우선순위로 시도: 한국어 -> 영어 -> 첫 번째 사용 가능한 자막
+        # 1차 시도: 우선순위로 언어 지정해서 시도
         languages_to_try = [['ko'], ['en'], ['ko', 'en']]
 
         for langs in languages_to_try:
             try:
                 transcript_obj = api.fetch(video_id, languages=langs)
-                text = ' '.join([snippet.text for snippet in transcript_obj])
+                transcript_text = ' '.join([snippet.text for snippet in transcript_obj])
+                logger.info(f"자막 성공 (언어: {langs})")
                 return {
                     'title': f'YouTube Video {video_id}',
-                    'content': text[:MAX_TRANSCRIPT_LENGTH]
+                    'content': transcript_text[:MAX_TRANSCRIPT_LENGTH]
                 }, None
+            except NoTranscriptFound as e:
+                logger.warning(f"자막 언어 {langs} 없음: {e}")
+                continue
             except Exception as e:
-                logger.warning(f"자막 언어 {langs} 시도 실패: {e}")
+                logger.warning(f"자막 언어 {langs} 시도 실패: {type(e).__name__}: {e}")
                 continue
 
-        return None, "자막을 찾을 수 없습니다"
+        # 2차 시도: 사용 가능한 자막 목록 확인 후 첫 번째 사용
+        try:
+            logger.info(f"사용 가능한 자막 목록 확인 중...")
+            transcript_list = api.list(video_id)
+
+            # 생성된(auto-generated) 자막도 포함하여 확인
+            available_langs = []
+            for t in transcript_list:
+                available_langs.append(f"{t.language_code} (auto={t.is_generated})")
+
+            logger.info(f"사용 가능한 자막: {available_langs}")
+
+            # 첫 번째 사용 가능한 자막 가져오기
+            for t in transcript_list:
+                try:
+                    transcript_obj = t.fetch()
+                    transcript_text = ' '.join([snippet.text for snippet in transcript_obj])
+                    logger.info(f"자막 성공 (언어: {t.language_code}, auto={t.is_generated})")
+                    return {
+                        'title': f'YouTube Video {video_id}',
+                        'content': transcript_text[:MAX_TRANSCRIPT_LENGTH]
+                    }, None
+                except Exception as e:
+                    logger.warning(f"자막 {t.language_code} fetch 실패: {e}")
+                    continue
+
+        except TranscriptsDisabled:
+            return None, "이 영상은 자막이 비활성화되어 있습니다"
+        except Exception as e:
+            logger.error(f"자막 목록 조회 실패: {type(e).__name__}: {e}")
+
+        return None, f"자막을 찾을 수 없습니다 (video_id: {video_id})"
 
     except Exception as e:
-        return None, str(e)
+        return None, f"{type(e).__name__}: {str(e)}"
 
 
 # ============================================================
