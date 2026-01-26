@@ -953,14 +953,21 @@ def process_item(notion, gemini, item):
     # AI 분석
     analysis = analyze_content(gemini, url, content, webpage_title)
 
-    # 상세요약 페이지 생성
+    # 상세요약 페이지를 Second Brain 데이터베이스에 별도 항목으로 생성
     summary_page_id = None
     try:
+        # 상세요약 페이지를 데이터베이스 항목으로 생성
         summary_page = notion.create_page(
-            parent={'page_id': page_id},
+            parent={'database_id': SECOND_BRAIN_DATABASE_ID},
             properties={
-                'title': {
-                    'title': [{'type': 'text', 'text': {'content': '상세요약'}}]
+                'Name': {
+                    'title': [{'type': 'text', 'text': {'content': f'[요약] {title[:50]}'}}]
+                },
+                'Notes': {
+                    'rich_text': [{'type': 'text', 'text': {'content': '상세요약 페이지'}}]
+                },
+                'Category': {
+                    'multi_select': [{'name': cat} for cat in analysis['categories']]
                 }
             }
         )
@@ -974,11 +981,13 @@ def process_item(notion, gemini, item):
                 chunk = blocks[i:i+100]
                 notion.append_blocks(summary_page_id, chunk)
 
+        logger.info(f"상세요약 페이지 생성 완료: [요약] {title[:50]}")
+
     except Exception as e:
         logger.error(f"상세요약 페이지 생성 실패: {e}")
         summary_page_id = None
 
-    # Second Brain 항목 업데이트
+    # Second Brain 원본 항목 업데이트
     update_properties = {
         'Category': {
             'multi_select': [{'name': cat} for cat in analysis['categories']]
