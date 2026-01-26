@@ -1,0 +1,36 @@
+==================================================
+  YouTube 요약 도구에 오신 것을 환영합니다! 🎬
+==================================================
+
+📖 먼저 읽어보세요:
+   → 시작하기.md (한국어 가이드)
+   → QUICKSTART.md (3분 빠른 시작)
+
+🤖 무료 AI 추천:
+   Google Gemini - 완전 무료!
+   API 키: https://aistudio.google.com/app/apikey
+
+⚡ 빠른 시작:
+   1. ./setup_gemini.sh
+   2. export GOOGLE_API_KEY='your-key'
+   3. ./ytg https://youtube.com/...
+
+📚 문서 목록:
+   - 시작하기.md        ← 여기서 시작!
+   - QUICKSTART.md       ← 3분 빠른 시작
+   - AI_OPTIONS.md       ← AI 옵션 비교
+   - OBSIDIAN_SETUP.md   ← Obsidian 연동
+   - README.md           ← 전체 문서
+
+💡 명령어:
+   ./ytg <URL>           ← Gemini (무료)
+   ./yt <URL>            ← Claude (유료)
+
+📔 Obsidian 연동:
+   Vault 경로를 찾아서:
+   ./ytg <URL> ~/Documents/ObsidianVault
+
+🆘 도움이 필요하면:
+   cat 시작하기.md
+
+즐거운 학습 되세요! ✨

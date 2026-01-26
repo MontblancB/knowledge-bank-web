@@ -10,3 +10,10 @@ private/
 .replit
 replit.nix
 .vercel
+
+# 환경변수 및 민감한 파일
+.env
+*.log
+notion_auto_summarize/.env
+telegram_bot/.env
+youtube_summarize/.env

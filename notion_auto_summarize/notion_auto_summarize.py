@@ -12,10 +12,22 @@ Notion Second Brain 자동 요약 스크립트
 import os
 import re
 import json
+import time
 import logging
 import requests
 from bs4 import BeautifulSoup
 from datetime import datetime
+from pathlib import Path
+
+# .env 파일 로드 (로컬 실행 시)
+try:
+    from dotenv import load_dotenv
+    # 스크립트 위치 기준으로 .env 파일 찾기
+    env_path = Path(__file__).parent / '.env'
+    if env_path.exists():
+        load_dotenv(env_path)
+except ImportError:
+    pass  # GitHub Actions에서는 dotenv 없이 환경변수 직접 사용
 
 # 로깅 설정
 logging.basicConfig(
@@ -1009,10 +1021,14 @@ def main():
             return
 
         success_count = 0
-        for item in items:
+        for i, item in enumerate(items):
             try:
                 if process_item(notion, gemini, item):
                     success_count += 1
+
+                # Gemini API Rate Limit 방지: 항목 간 3초 대기
+                if i < len(items) - 1:
+                    time.sleep(3)
             except Exception as e:
                 logger.error(f"항목 처리 중 오류: {e}")
                 continue

@@ -1,0 +1,41 @@
+==================================================
+  YouTube Summary Skill 빠른 시작 🎬
+==================================================
+
+✅ 설치 완료! Claude Code 스킬로 등록되었습니다.
+
+📍 위치:
+   .claude/skills/youtube-summary.md
+
+🚀 사용 방법:
+   /youtube-summary <YouTube_URL>
+
+💡 예제:
+   /youtube-summary https://youtu.be/dQw4w9WgXcQ
+
+📔 Obsidian과 함께:
+   /youtube-summary <URL> ~/Documents/Obsidian
+
+🔑 환경변수 (이미 설정됨):
+   GOOGLE_API_KEY=REDACTED_API_KEY
+
+📋 새 터미널에서 사용:
+   export GOOGLE_API_KEY='REDACTED_API_KEY'
+   또는
+   source ~/.zshrc
+
+🎯 바로 시작:
+   1. cd /Users/se-hyunbaek/Desktop/WorkSpace/77_KnowledgeBank
+   2. claude
+   3. /youtube-summary https://youtube.com/...
+
+📚 상세 문서:
+   - SKILL_USAGE.md        ← 스킬 사용법
+   - youtube-summary/      ← TypeScript 앱 (선택)
+   - .claude/skills/       ← 스킬 정의
+
+==================================================
+   두 가지 방법으로 사용 가능:
+   1. Claude Skill: /youtube-summary (추천!)
+   2. TypeScript 앱: cd youtube-summary && npm start
+==================================================
