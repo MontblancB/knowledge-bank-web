@@ -1,5 +1,5 @@
 ---
-title: "My Obsidian And Gemini CLI Workflow"
+title: 'My Obsidian And Gemini CLI Workflow'
 short_title: "Obsidian_Gemini_CLI_워크플로우_설정_및_활용"
 date: 2026-01-26 15:54:54
 source: https://youtube.com/watch?v=JGwFsyyewYc&si=jS8DctOrgTKJHy8d

@@ -1,5 +1,5 @@
 ---
-title: "FINALLY! AI-assisted Document Organization with Claude Cowork"
+title: 'FINALLY! AI-assisted Document Organization with Claude Cowork'
 short_title: "Claude_Cowork_AI_문서정리_Paperless_혁신"
 date: 2026-01-26 15:56:42
 source: https://youtube.com/watch?v=6A7d6Am5mck&si=eE6POCj0VomfZHjx

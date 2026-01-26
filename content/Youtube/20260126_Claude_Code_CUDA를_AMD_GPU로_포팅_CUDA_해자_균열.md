@@ -1,5 +1,5 @@
 ---
-title: "AI가 CUDA 해자를 균열시키나... Claude Code 사용해서 CUDA를 AMD GPU 로 연결 팩트체크 | CUDA가 쉽게 무너지기 힘든 이유와 의미"
+title: 'AI가 CUDA 해자를 균열시키나... Claude Code 사용해서 CUDA를 AMD GPU 로 연결 팩트체크 | CUDA가 쉽게 무너지기 힘든 이유와 의미'
 short_title: "Claude_Code_CUDA를_AMD_GPU로_포팅_CUDA_해자_균열"
 date: 2026-01-26 16:07:35
 source: https://youtube.com/watch?v=yLgoMXRZhZU&si=UPbCKryI3w3rfPjf
