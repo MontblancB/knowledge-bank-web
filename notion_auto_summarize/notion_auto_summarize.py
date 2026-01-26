@@ -954,6 +954,7 @@ def process_item(notion, gemini, item):
     analysis = analyze_content(gemini, url, content, webpage_title)
 
     # 상세요약 페이지 생성
+    summary_page_id = None
     try:
         summary_page = notion.create_page(
             parent={'page_id': page_id},
@@ -964,17 +965,18 @@ def process_item(notion, gemini, item):
             }
         )
 
+        summary_page_id = summary_page.get('id')
+
         # 상세요약 페이지에 내용 추가
         blocks = markdown_to_notion_blocks(analysis['detailed_summary'])
         if blocks:
             for i in range(0, len(blocks), 100):
                 chunk = blocks[i:i+100]
-                notion.append_blocks(summary_page['id'], chunk)
+                notion.append_blocks(summary_page_id, chunk)
 
-        summary_page_url = summary_page.get('url', '')
     except Exception as e:
         logger.error(f"상세요약 페이지 생성 실패: {e}")
-        summary_page_url = ''
+        summary_page_id = None
 
     # Second Brain 항목 업데이트
     update_properties = {
@@ -986,10 +988,18 @@ def process_item(notion, gemini, item):
         }
     }
 
-    # Summary 필드가 URL 타입인 경우
-    if summary_page_url:
+    # Summary 필드: 페이지 멘션 (Rich Text)
+    if summary_page_id:
         update_properties['Summary'] = {
-            'url': summary_page_url
+            'rich_text': [
+                {
+                    'type': 'mention',
+                    'mention': {
+                        'type': 'page',
+                        'page': {'id': summary_page_id}
+                    }
+                }
+            ]
         }
 
     try:
