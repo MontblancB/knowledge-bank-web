@@ -192,6 +192,19 @@ def extract_video_id(url):
     return None
 
 
+def get_youtube_title(url):
+    """YouTube 영상 제목 가져오기 (oEmbed API 사용)"""
+    try:
+        oembed_url = f"https://www.youtube.com/oembed?url={url}&format=json"
+        response = requests.get(oembed_url, timeout=10)
+        if response.status_code == 200:
+            data = response.json()
+            return data.get('title', '')
+    except Exception as e:
+        logger.warning(f"YouTube 제목 가져오기 실패: {e}")
+    return ''
+
+
 def fetch_youtube_content(url):
     """YouTube 자막 가져오기 (기존 telegram_bot 로직 + 강화된 fallback)"""
     try:
@@ -201,6 +214,9 @@ def fetch_youtube_content(url):
         video_id = extract_video_id(url)
         if not video_id:
             return None, "Video ID를 찾을 수 없습니다"
+
+        # YouTube 제목 가져오기
+        youtube_title = get_youtube_title(url) or f'YouTube Video {video_id}'
 
         api = YouTubeTranscriptApi()
         transcript_text = None
@@ -214,7 +230,7 @@ def fetch_youtube_content(url):
                 transcript_text = ' '.join([snippet.text for snippet in transcript_obj])
                 logger.info(f"자막 성공 (언어: {langs})")
                 return {
-                    'title': f'YouTube Video {video_id}',
+                    'title': youtube_title,
                     'content': transcript_text[:MAX_TRANSCRIPT_LENGTH]
                 }, None
             except NoTranscriptFound as e:
@@ -243,7 +259,7 @@ def fetch_youtube_content(url):
                     transcript_text = ' '.join([snippet.text for snippet in transcript_obj])
                     logger.info(f"자막 성공 (언어: {t.language_code}, auto={t.is_generated})")
                     return {
-                        'title': f'YouTube Video {video_id}',
+                        'title': youtube_title,
                         'content': transcript_text[:MAX_TRANSCRIPT_LENGTH]
                     }, None
                 except Exception as e:
@@ -911,13 +927,34 @@ def process_item(notion, gemini, item):
     properties = item['properties']
 
     # Title 추출
-    title_prop = properties.get('Title', {})
+    title_prop = properties.get('Title', {}) or properties.get('Name', {})
     title_list = title_prop.get('title', [])
     title = title_list[0]['plain_text'] if title_list else 'Untitled'
 
     # URL 추출
     url_prop = properties.get('URL', {})
     url = url_prop.get('url', '')
+
+    # Title에 YouTube 링크가 있는 경우 처리
+    youtube_pattern = r'(https?://)?(www\.)?(youtube\.com/watch\?v=|youtu\.be/)[\w\-]+'
+    title_has_youtube = re.search(youtube_pattern, title)
+
+    if title_has_youtube and not url:
+        # Title에서 YouTube URL 추출
+        url = title_has_youtube.group(0)
+        if not url.startswith('http'):
+            url = 'https://' + url
+
+        logger.info(f"Title에서 YouTube URL 발견: {url}")
+
+        # URL 필드 업데이트
+        try:
+            notion.update_page(page_id, {
+                'URL': {'url': url}
+            })
+            logger.info("URL 필드로 이동 완료")
+        except Exception as e:
+            logger.error(f"URL 필드 업데이트 실패: {e}")
 
     if not url:
         logger.warning(f"URL이 없는 항목 스킵: {title}")
@@ -987,6 +1024,15 @@ def process_item(notion, gemini, item):
             'rich_text': [{'type': 'text', 'text': {'content': analysis['one_line_summary']}}]
         }
     }
+
+    # Title에 YouTube URL이 있었던 경우 -> Title을 영상 제목으로 업데이트
+    if title_has_youtube and webpage_title:
+        # Title 또는 Name 필드 업데이트 (Notion DB 설정에 따라 다름)
+        title_field = 'Title' if 'Title' in properties else 'Name'
+        update_properties[title_field] = {
+            'title': [{'type': 'text', 'text': {'content': webpage_title[:100]}}]
+        }
+        logger.info(f"Title 업데이트: {webpage_title[:50]}...")
 
     # Summary 필드: 페이지 멘션 (Rich Text)
     if summary_page_id:
