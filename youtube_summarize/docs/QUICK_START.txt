@@ -16,11 +16,12 @@
 📔 Obsidian과 함께:
    /youtube-summary <URL> ~/Documents/Obsidian
 
-🔑 환경변수 (이미 설정됨):
-   GOOGLE_API_KEY=REDACTED_API_KEY
+🔑 환경변수 설정 필요:
+   .env 파일 또는 환경변수에 API 키 설정
+   API 키 발급: https://aistudio.google.com/app/apikey
 
 📋 새 터미널에서 사용:
-   export GOOGLE_API_KEY='REDACTED_API_KEY'
+   export GOOGLE_API_KEY='your-api-key-here'
    또는
    source ~/.zshrc
 

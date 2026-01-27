@@ -70,9 +70,13 @@ YouTube Summary 스킬이 Claude Code에 등록되었습니다!
 
 ### Google Gemini API 키 (필수)
 
-이미 설정되어 있습니다:
+API 키를 `.env` 파일 또는 환경변수로 설정해야 합니다:
 ```bash
-GOOGLE_API_KEY=REDACTED_API_KEY
+# .env 파일에 설정
+GOOGLE_API_KEY=your-api-key-here
+
+# 또는 터미널에서 직접 설정
+export GOOGLE_API_KEY='your-api-key-here'
 ```
 
 확인:
@@ -80,10 +84,7 @@ GOOGLE_API_KEY=REDACTED_API_KEY
 echo $GOOGLE_API_KEY
 ```
 
-새 터미널에서 사용하려면:
-```bash
-export GOOGLE_API_KEY='REDACTED_API_KEY'
-```
+API 키 발급: https://aistudio.google.com/app/apikey
 
 또는 영구 설정 (`~/.zshrc`에 이미 추가됨):
 ```bash
@@ -180,12 +181,14 @@ ls -la .claude/skills/
 **해결**:
 ```bash
 # 임시 설정
-export GOOGLE_API_KEY='REDACTED_API_KEY'
+export GOOGLE_API_KEY='your-api-key-here'
 
 # 또는 영구 설정 확인
 source ~/.zshrc
 echo $GOOGLE_API_KEY
 ```
+
+API 키 발급: https://aistudio.google.com/app/apikey
 
 ### "자막을 가져올 수 없습니다"
 
@@ -270,7 +273,7 @@ npm start https://youtube.com/...
 3. **환경변수 확인**
    ```bash
    echo $GOOGLE_API_KEY
-   # REDACTED_API_KEY 출력되어야 함
+   # API 키가 출력되어야 함
    ```
 
 4. **Claude Code 실행**
